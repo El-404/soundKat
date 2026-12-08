@@ -1,12 +1,20 @@
 mod audio;
 
-use std::{cell::RefCell, rc::Rc, sync::{Arc, mpsc::Receiver}, thread::{self, JoinHandle}, time::Duration};
+use std::{cell::RefCell, rc::Rc, sync::Arc};
 
-use wgpu::{BindGroup, Buffer, CurrentSurfaceTexture, Device, Queue, Surface, SurfaceConfiguration, SurfaceTexture};
-use winit::{application::ApplicationHandler, dpi::PhysicalSize, event::{self, WindowEvent}, event_loop::{ActiveEventLoop, ControlFlow, EventLoop}, window::Window};
+use wgpu::{
+    BindGroup, Buffer, CurrentSurfaceTexture, Device, Queue, Surface, SurfaceConfiguration,
+    SurfaceTexture,
+};
+use winit::{
+    application::ApplicationHandler,
+    dpi::PhysicalSize,
+    event::{self, WindowEvent},
+    event_loop::{ActiveEventLoop, ControlFlow, EventLoop},
+    window::Window,
+};
 
 use crate::audio::AudioManager;
-
 
 #[repr(C)]
 #[derive(Copy, Clone, bytemuck::Pod, bytemuck::Zeroable)]
@@ -54,36 +62,43 @@ impl State {
         });
 
         let surface = instance.create_surface(window).unwrap();
-        let adapter = instance.request_adapter(
-            &wgpu::RequestAdapterOptions {
+        let adapter = instance
+            .request_adapter(&wgpu::RequestAdapterOptions {
                 power_preference: wgpu::PowerPreference::LowPower,
                 compatible_surface: Some(&surface),
                 force_fallback_adapter: false,
                 apply_limit_buckets: false,
-            }
-        ).await.expect("No suitable GPU :( MR. Altman is happy");
+            })
+            .await
+            .expect("No suitable GPU :( MR. Altman is happy");
 
-        let (device, queue) = adapter.request_device(
-            &wgpu::DeviceDescriptor {
+        let (device, queue) = adapter
+            .request_device(&wgpu::DeviceDescriptor {
                 label: Some("Main Device"),
                 required_features: wgpu::Features::default(),
                 required_limits: wgpu::Limits::defaults(),
                 memory_hints: Default::default(),
                 experimental_features: Default::default(),
                 trace: wgpu::Trace::Off,
-            }
-        ).await.unwrap();
+            })
+            .await
+            .unwrap();
 
         let surface_caps = surface.get_capabilities(&adapter);
 
-        let surface_format = surface_caps.formats.iter()
-        .find(|f| f.is_srgb())
-        .copied()
-        .unwrap_or(surface_caps.formats[0]);
+        let surface_format = surface_caps
+            .formats
+            .iter()
+            .find(|f| f.is_srgb())
+            .copied()
+            .unwrap_or(surface_caps.formats[0]);
 
-        let alpha_mode = if 
-            surface_caps.alpha_modes.contains(&wgpu::CompositeAlphaMode::PreMultiplied) |
-            surface_caps.alpha_modes.contains(&wgpu::CompositeAlphaMode::PostMultiplied) 
+        let alpha_mode = if surface_caps
+            .alpha_modes
+            .contains(&wgpu::CompositeAlphaMode::PreMultiplied)
+            | surface_caps
+                .alpha_modes
+                .contains(&wgpu::CompositeAlphaMode::PostMultiplied)
         {
             wgpu::CompositeAlphaMode::PreMultiplied
         } else {
@@ -93,7 +108,7 @@ impl State {
         let config = wgpu::SurfaceConfiguration {
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
             format: surface_format,
-            width:  uniform.size[0],
+            width: uniform.size[0],
             height: uniform.size[1],
             color_space: Default::default(),
             present_mode: wgpu::PresentMode::Fifo,
@@ -106,7 +121,7 @@ impl State {
 
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("Shader"),
-            source: wgpu::ShaderSource::Wgsl(include_str!("shader.wgsl").into()),
+            source: wgpu::ShaderSource::Wgsl(include_str!("bars.wgsl").into()),
         });
 
         let uniform_clone = [uniform.clone()];
@@ -182,7 +197,7 @@ impl State {
         let render_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("Render Pipeline"),
             layout: Some(&pipeline_layout),
-            vertex: wgpu:: VertexState {
+            vertex: wgpu::VertexState {
                 module: &shader,
                 entry_point: Some("vs_main"),
                 buffers: &[],
@@ -195,7 +210,7 @@ impl State {
                 targets: &[Some(wgpu::ColorTargetState {
                     format: config.format,
                     blend: Some(wgpu::BlendState::ALPHA_BLENDING),
-                    write_mask: wgpu::ColorWrites::ALL
+                    write_mask: wgpu::ColorWrites::ALL,
                 })],
             }),
             primitive: wgpu::PrimitiveState {
@@ -227,7 +242,7 @@ impl State {
             bind_group: bind_group,
             audio_data_buffer: audio_data_buffer,
             uniform: uniform,
-            audio_manager
+            audio_manager,
         }
     }
 
@@ -238,8 +253,11 @@ impl State {
             self.config.height = new_size.height;
 
             self.reconfigure_surface();
-            self.queue.write_buffer(&self.uniform_buffer, 0, bytemuck::cast_slice(&[self.uniform]));
-        
+            self.queue.write_buffer(
+                &self.uniform_buffer,
+                0,
+                bytemuck::cast_slice(&[self.uniform]),
+            );
         }
     }
 
@@ -253,40 +271,58 @@ impl State {
         match output {
             CurrentSurfaceTexture::Success(output_texture) => {
                 self.render_texture(output_texture);
-            },
+            }
             CurrentSurfaceTexture::Suboptimal(output_texture) => {
                 self.render_texture(output_texture);
                 self.reconfigure_surface();
-            },
+            }
             CurrentSurfaceTexture::Lost | CurrentSurfaceTexture::Outdated => {
                 self.reconfigure_surface();
             }
             _ => {}
         };
-
     }
 
     fn render_texture(&mut self, output: SurfaceTexture) {
         self.uniform.time += 0.01;
-        let v = self.audio_manager.borrow_mut().get_volumes().expect("Failed to get the volume");
+        let v = self
+            .audio_manager
+            .borrow_mut()
+            .get_volumes()
+            .expect("Failed to get the volume");
 
-        let mut audio_data = [AudioUniform {
-            frequency: 0.0,
-            magnitude: 0.0,
-        }; 8];
+        // let mut audio_data = [AudioUniform {
+        //     frequency: 0.0,
+        //     magnitude: 0.0,
+        // }; 8];
 
-        for (index, (frequency, magnitude)) in v.iter().take(8).enumerate() {
-            audio_data[index] = AudioUniform {
-                frequency: *frequency,
-                magnitude: magnitude.clamp(0.0, 1.0),
-            };
-        }
+        // for (index, (frequency, magnitude)) in v.iter().take(8).enumerate() {
+        //     audio_data[index] = AudioUniform {
+        //         frequency: *frequency,
+        //         magnitude: magnitude.clamp(0.0, 1.0),
+        //     };
 
-        self.queue.write_buffer(&self.uniform_buffer, 0, bytemuck::cast_slice(&[self.uniform]));
+        //     println!("{} -> {}", *frequency, magnitude);
+        // }
+        //
+        let freq_slice: Vec<AudioUniform> = v
+            .iter()
+            .take(8)
+            .map(|(freq, mag)| AudioUniform {
+                frequency: *freq,
+                magnitude: *mag,
+            })
+            .collect();
+
+        self.queue.write_buffer(
+            &self.uniform_buffer,
+            0,
+            bytemuck::cast_slice(&[self.uniform]),
+        );
         self.queue.write_buffer(
             &self.audio_data_buffer,
             0,
-            bytemuck::cast_slice(&audio_data),
+            bytemuck::cast_slice(freq_slice.iter().as_slice()),
         );
 
         let descriptor = wgpu::TextureViewDescriptor::default();
@@ -294,10 +330,10 @@ impl State {
 
         let mut encoder = self
             .device
-            .create_command_encoder(&wgpu::CommandEncoderDescriptor{
-                label: Some("render Encoder")
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("render Encoder"),
             });
-                            
+
         {
             let mut render_pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("Clear pass"),
@@ -309,7 +345,7 @@ impl State {
                             r: 0.0,
                             g: 0.0,
                             b: 0.0,
-                            a: 0.0
+                            a: 0.0,
                         }),
                         store: wgpu::StoreOp::Store,
                     },
@@ -320,7 +356,7 @@ impl State {
                 occlusion_query_set: None,
                 multiview_mask: None,
             });
-            
+
             render_pass.set_bind_group(0, &self.bind_group, &[]);
             render_pass.set_pipeline(&self.render_pipeline);
             render_pass.draw(0..6, 0..1);
@@ -341,7 +377,7 @@ struct App {
 impl ApplicationHandler for App {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         self.audio_manager = Some(Rc::new(RefCell::new(
-            AudioManager::new().expect("Failed to create an audio manager")
+            AudioManager::new().expect("Failed to create an audio manager"),
         )));
         let window_attributes = Window::default_attributes()
             .with_title("soundKat")
@@ -352,10 +388,13 @@ impl ApplicationHandler for App {
             // .with_resize_increments(PhysicalSize { width: 100, height: 100})
             // .with_fullscreen(Some(winit::window::Fullscreen::Borderless(None)))buttons
         ;
-        self.window = Some(Arc::new(event_loop.create_window(window_attributes).unwrap()));
-        self.state = Some(pollster::block_on(
-            State::new(self.window.clone().unwrap(), self.audio_manager.clone().unwrap())
+        self.window = Some(Arc::new(
+            event_loop.create_window(window_attributes).unwrap(),
         ));
+        self.state = Some(pollster::block_on(State::new(
+            self.window.clone().unwrap(),
+            self.audio_manager.clone().unwrap(),
+        )));
     }
 
     fn window_event(
@@ -367,7 +406,7 @@ impl ApplicationHandler for App {
         match event {
             WindowEvent::CloseRequested => {
                 event_loop.exit();
-            },
+            }
             WindowEvent::Resized(new_size) => {
                 if self.state.is_some() {
                     self.state.as_mut().unwrap().resize(new_size);
@@ -382,7 +421,7 @@ impl ApplicationHandler for App {
 
                     state_ref.render();
                 }
-            },
+            }
             _ => {}
         }
     }
@@ -396,6 +435,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let mut app = App::default();
     event_loop.run_app(&mut app)?;
-    
+
     Ok(())
 }

@@ -46,16 +46,9 @@ fn fs_main(@builtin(position) frag_coords: vec4<f32>) -> @location(0) vec4<f32> 
         let bar_y = audio_data[i].magnitude * f32(data.size.y);
 
         if (frag_coords.x >= bar_x && frag_coords.x <= bar_x + bar_scale && frag_coords.y >= bar_y) {
-            return vec4<f32>(1.0, 1.0, 1.0, 1.0);
+            let c = 1.0 - audio_data[i].magnitude;
+            return vec4<f32>(c, c, c, 0.75);
         }
     }
-
-
-
-    let c = vec3<f32>(0.0,0.0,0.0);
-
-    // if (dist < min(f32(data.size.x) / 2.0, f32(data.size.y) / 2.0) - 50.0) {
-    //     return vec4<f32>(c, 1.0);
-    // }
     return vec4<f32>(0.0, 0.0, 0.0, 0.0);
 }
