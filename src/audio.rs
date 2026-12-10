@@ -1,40 +1,30 @@
 use std::{
     error::Error,
     io::{self, Write},
-    sync::{
-        Arc,
-        mpsc::{self, Receiver},
-    },
+    sync::mpsc::{self, Receiver},
 };
 
 use cpal::{
     Host, Stream, SupportedStreamConfig,
     traits::{DeviceTrait, HostTrait, StreamTrait},
 };
-use rustfft::{Fft, FftPlanner};
 use spectrum_analyzer::{
-    FrequencyLimit, NonNegF32, samples_fft_to_spectrum,
-    scaling::{divide_by_N, scale_20_times_log10},
+    samples_fft_to_spectrum,
+    scaling::scale_20_times_log10,
     windows::hann_window,
 };
-use time::Timestamp;
 const N_BINS: usize = 1 << 13;
 const N_BARS: usize = 1 << 3;
 
 pub struct AudioManager {
-    receiver: Arc<Receiver<Vec<f32>>>,
+    receiver: Receiver<Vec<f32>>,
     _stream: Stream,
     config: SupportedStreamConfig,
-    peak: f32,
-    fft: Arc<dyn Fft<f32>>,
-    t: Timestamp,
+    samples: Vec<f32>,
 }
 
 impl AudioManager {
     pub fn new() -> Result<AudioManager, Box<dyn Error>> {
-        let mut planner = FftPlanner::new();
-        let fft = planner.plan_fft_forward(N_BINS);
-
         let host = cpal::default_host();
         let device = AudioManager::get_user_device(host)?;
         println!("Device: {} : {}", device.description()?, device.id()?);
@@ -57,12 +47,10 @@ impl AudioManager {
         )?;
         stream.play()?;
         Ok(AudioManager {
-            receiver: Arc::new(rx),
+            receiver: rx,
             _stream: stream,
             config: supported_config,
-            peak: f32::MIN,
-            fft,
-            t: Timestamp::now(),
+            samples: Vec::with_capacity(N_BINS),
         })
     }
 
@@ -99,10 +87,62 @@ impl AudioManager {
             .ok_or_else(|| format!("Invalid source index: {index}").into())
     }
 
-    pub fn get_volumes(&mut self) -> Result<Vec<(f32, f32)>, Box<dyn Error>> {
-        Ok(vec![
-            (0.0, 0.0);
-            N_BARS
-        ])
+    pub fn get_volumes(&mut self) -> Result<Vec<f32>, Box<dyn Error>> {
+        let channel_count = self.config.channels() as usize;
+
+        // Add the newest audio into a rolling mono sample buffer.
+        for audio_chunk in self.receiver.try_iter() {
+            self.samples.extend(
+                audio_chunk
+                    .chunks_exact(channel_count)
+                    .map(|frame| frame.iter().sum::<f32>() / channel_count as f32),
+            );
+        }
+        if self.samples.len() > N_BINS {
+            self.samples.drain(..self.samples.len() - N_BINS);
+        }
+
+        // Right-align the samples and apply the Hann window.
+        let mut fft_input = vec![0.0_f32; N_BINS];
+        let first_sample = N_BINS.saturating_sub(self.samples.len());
+        fft_input[first_sample..].copy_from_slice(&self.samples);
+
+        let frequency_spectrum = samples_fft_to_spectrum(
+            hann_window(&fft_input).as_slice(),
+            self.config.sample_rate(),
+            spectrum_analyzer::FrequencyLimit::All,
+            Some(&scale_20_times_log10),
+        )?;
+
+        let filtered: Vec<f32> = frequency_spectrum
+            .data()
+            .iter()
+            .filter(|(_, magnitude)| magnitude.val() > 10.0)
+            .map(|(_, magnitude)| magnitude.val())
+            .collect();
+
+        if filtered.len() / N_BARS == 0 {
+            return Ok(vec![0.0; N_BARS]);
+        }
+
+        let mut volumes: Vec<f32> = filtered
+            .chunks_exact(filtered.len() / N_BARS)
+            .map(|chunk| {
+                chunk.iter().sum::<f32>()
+                    / chunk.len() as f32
+                    / frequency_spectrum.max().1.val()
+            })
+            .collect();
+
+        for (index, magnitude) in volumes.iter().enumerate() {
+            let amplitude = *magnitude;
+            println!("Frequency: {:.2} Hz, Magnitude: {:.2} dB", index as f32, amplitude);
+        }
+
+        if volumes.len() < N_BARS {
+            volumes.extend(vec![0.0; N_BARS - volumes.len()]);
+        }
+
+        Ok(volumes)
     }
 }

@@ -27,7 +27,6 @@ struct Uniforms {
 #[repr(C)]
 #[derive(Copy, Clone, bytemuck::Pod, bytemuck::Zeroable)]
 struct AudioUniform {
-    frequency: f32,
     magnitude: f32,
 }
 struct State {
@@ -134,10 +133,7 @@ impl State {
             mapped_at_creation: false,
         });
 
-        let audio_data: [AudioUniform; 8] = [AudioUniform {
-            frequency: 0.0,
-            magnitude: 0.0,
-        }; 8];
+        let audio_data: [AudioUniform; 8] = [AudioUniform { magnitude: 0.0 }; 8];
 
         let audio_data_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("Audio Data Buffer"),
@@ -308,10 +304,7 @@ impl State {
         let freq_slice: Vec<AudioUniform> = v
             .iter()
             .take(8)
-            .map(|(freq, mag)| AudioUniform {
-                frequency: *freq,
-                magnitude: *mag,
-            })
+            .map(|amp| AudioUniform { magnitude: *amp })
             .collect();
 
         self.queue.write_buffer(

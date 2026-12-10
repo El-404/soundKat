@@ -4,7 +4,6 @@ struct uniforms {
 };
 
 struct audio_uniform {
-    frequency: f32,
     magnitude: f32
 };
 
