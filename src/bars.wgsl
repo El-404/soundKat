@@ -44,8 +44,8 @@ fn fs_main(@builtin(position) frag_coords: vec4<f32>) -> @location(0) vec4<f32> 
     let pixel_theta = atan2(center.y - frag_coords.y, center.x - frag_coords.x) + PI;
     let range_radians = 2.0 * PI / f32(AUDIO_RANGE);
 
-    let inner_ring = f32(data.size.x) / 6.0;
-    let outer_ring = f32(data.size.x) / 6.0 + 2.0;
+    let inner_ring = f32(data.size.x) / 12.0;
+    let outer_ring = f32(data.size.x) / 12.0 + 2.0;
 
     if (dist > f32(min(data.size.x, data.size.y)) / 2.0 ) {
         return vec4<f32>(color,  0.0);
@@ -54,7 +54,7 @@ fn fs_main(@builtin(position) frag_coords: vec4<f32>) -> @location(0) vec4<f32> 
         return vec4<f32>(1.0, 1.0, 1.0, 1.0);
     }
     if (dist < inner_ring) {
-        return vec4<f32>(color, 0.75);
+        return vec4<f32>(color, 0.0);
     }
 
     let rad_time = rad_wrap(data.time);
@@ -62,7 +62,7 @@ fn fs_main(@builtin(position) frag_coords: vec4<f32>) -> @location(0) vec4<f32> 
     for (var i: u32 = 0u; i < AUDIO_RANGE; i = i + 1u) {
         let theta = rad_wrap(f32(i) / f32(AUDIO_RANGE) * 2.0 * PI + rad_wrap(data.time / 5.0));
         let height = audio_data[i].magnitude * f32(data.size.x);
-        let width = 8.0;
+        let width = f32(data.size.x) / 50.0;
         let normal = vec2<f32>(-sin(theta), cos(theta)); // derivative of cost, sint
         let a = vec2<f32>(0.0, 0.0);
         let b = vec2<f32>(height * cos(theta), height * sin(theta));
@@ -83,8 +83,9 @@ fn fs_main(@builtin(position) frag_coords: vec4<f32>) -> @location(0) vec4<f32> 
             continue;
         }
 
-        if (norm_dist * 1.25 <= audio_data[i].magnitude) {
-            return vec4<f32>(abs(cos(data.time)), audio_data[i].magnitude, abs(sin(data.time)), 0.75);
+        if (norm_dist < log(9.0 * audio_data[i].magnitude + 1.0 )) {
+            return vec4<f32>(abs(sin(data.time)), 0.0, audio_data[i].magnitude, 0.9);
+            // add an outline
         }
     }
     return vec4<f32>(0.0, 0.0, 1.0, 0.0);
