@@ -25,6 +25,7 @@ pub struct AudioManager {
     config: SupportedStreamConfig,
     samples: VecDeque<f32>,
     peaks: Vec<f32>,
+    last_frame: Vec<f32>,
 }
 
 impl AudioManager {
@@ -56,6 +57,7 @@ impl AudioManager {
             config: supported_config,
             samples: VecDeque::new(),
             peaks: vec![f32::MIN; N_BARS],
+            last_frame: vec![0.0; N_BARS],
         })
     }
 
@@ -124,7 +126,7 @@ impl AudioManager {
             .data()
             .iter()
             .filter(|(_freq, magnitude)| magnitude.val() > MIN_DB)
-            .map(|(freq, magnitude)| (freq.val(), magnitude.val() + min.abs()))
+            .map(|(freq, magnitude)| (freq.val(), magnitude.val()))
             .collect();
 
         if filtered.len() / N_BARS == 0 {
@@ -136,20 +138,32 @@ impl AudioManager {
                 let start = index * filtered.len() / N_BARS;
                 let end = (index + 1) * filtered.len() / N_BARS;
 
-                let res = filtered[start..end]
+                let amplitude = filtered[start..end]
                     .iter()
                     .map(|(_freq, amp)| *amp)
-                    .fold(f32::MIN, f32::max);
+                    .sum::<f32>();
 
-                self.peaks[index] = res.max(self.peaks[index] - 0.01);
-                res / self.peaks[index]
+                self.peaks[index] = amplitude.max(self.peaks[index] - 0.001);
+                // have the peak get dragged down with dt
+                let target = amplitude / self.peaks[index];
+                let start = self.last_frame[index];
+
+                self.last_frame[index] =
+                    lerp(start, target, if target < start { 2.0 } else { 1.0 });
+
+                self.last_frame[index]
             })
             .collect::<Vec<f32>>();
 
         std::thread::sleep(time::Duration::unsigned_abs(
-            time::Duration::MILLISECOND.saturating_mul(50),
+            time::Duration::MILLISECOND.saturating_mul(30),
         ));
 
         Ok(volumes)
     }
+}
+
+fn lerp(start: f32, target: f32, mult: f32) -> f32 {
+    let distance = target - start;
+    start + (distance * mult / 10.0)
 }
