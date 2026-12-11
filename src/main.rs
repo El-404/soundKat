@@ -1,4 +1,5 @@
 mod audio;
+mod constants;
 
 use std::{cell::RefCell, rc::Rc, sync::Arc};
 
@@ -15,6 +16,7 @@ use winit::{
 };
 
 use crate::audio::AudioManager;
+use crate::constants::*;
 
 #[repr(C)]
 #[derive(Copy, Clone, bytemuck::Pod, bytemuck::Zeroable)]
@@ -133,11 +135,11 @@ impl State {
             mapped_at_creation: false,
         });
 
-        let audio_data: [AudioUniform; 8] = [AudioUniform { magnitude: 0.0 }; 8];
+        let audio_data: [AudioUniform; N_BARS] = [AudioUniform { magnitude: 0.0 }; N_BARS];
 
         let audio_data_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("Audio Data Buffer"),
-            size: std::mem::size_of::<[AudioUniform; 8]>() as u64,
+            size: std::mem::size_of::<[AudioUniform; N_BARS]>() as u64,
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -303,7 +305,7 @@ impl State {
         //
         let freq_slice: Vec<AudioUniform> = v
             .iter()
-            .take(8)
+            .take(N_BARS)
             .map(|amp| AudioUniform { magnitude: *amp })
             .collect();
 

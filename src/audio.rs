@@ -1,26 +1,27 @@
 use std::{
+    collections::VecDeque,
     error::Error,
     io::{self, Write},
+    num::NonZero,
     sync::mpsc::{self, Receiver},
 };
 
+use crate::constants::*;
 use cpal::{
     Host, Stream, SupportedStreamConfig,
     traits::{DeviceTrait, HostTrait, StreamTrait},
 };
 use spectrum_analyzer::{
-    samples_fft_to_spectrum,
-    scaling::scale_20_times_log10,
+    FrequencyLimit, NonNegF32, samples_fft_to_spectrum,
+    scaling::{divide_by_N, scale_20_times_log10, scale_to_zero_to_one},
     windows::hann_window,
 };
-const N_BINS: usize = 1 << 13;
-const N_BARS: usize = 1 << 3;
 
 pub struct AudioManager {
     receiver: Receiver<Vec<f32>>,
     _stream: Stream,
     config: SupportedStreamConfig,
-    samples: Vec<f32>,
+    samples: VecDeque<f32>,
 }
 
 impl AudioManager {
@@ -50,7 +51,7 @@ impl AudioManager {
             receiver: rx,
             _stream: stream,
             config: supported_config,
-            samples: Vec::with_capacity(N_BINS),
+            samples: VecDeque::new(),
         })
     }
 
@@ -88,59 +89,66 @@ impl AudioManager {
     }
 
     pub fn get_volumes(&mut self) -> Result<Vec<f32>, Box<dyn Error>> {
-        let channel_count = self.config.channels() as usize;
+        let channels = self.config.channels() as usize;
 
-        // Add the newest audio into a rolling mono sample buffer.
-        for audio_chunk in self.receiver.try_iter() {
-            self.samples.extend(
-                audio_chunk
-                    .chunks_exact(channel_count)
-                    .map(|frame| frame.iter().sum::<f32>() / channel_count as f32),
-            );
+        for stream_data in self.receiver.try_iter() {
+            stream_data
+                .chunks_exact(channels)
+                .map(|frame| frame.iter().sum::<f32>() / channels as f32)
+                .for_each(|frame| self.samples.push_back(frame));
         }
-        if self.samples.len() > N_BINS {
-            self.samples.drain(..self.samples.len() - N_BINS);
+        while self.samples.len() > N_BINS {
+            self.samples.pop_front();
         }
 
-        // Right-align the samples and apply the Hann window.
         let mut fft_input = vec![0.0_f32; N_BINS];
         let first_sample = N_BINS.saturating_sub(self.samples.len());
-        fft_input[first_sample..].copy_from_slice(&self.samples);
+        fft_input[first_sample..].copy_from_slice(self.samples.make_contiguous());
 
         let frequency_spectrum = samples_fft_to_spectrum(
             hann_window(&fft_input).as_slice(),
             self.config.sample_rate(),
-            spectrum_analyzer::FrequencyLimit::All,
+            FrequencyLimit::Range(
+                NonNegF32::from(MIN_FREQUENCY),
+                NonNegF32::from(MAX_FREQUENCY),
+            ),
             Some(&scale_20_times_log10),
         )?;
+        let min = frequency_spectrum.min().1.val();
 
-        let filtered: Vec<f32> = frequency_spectrum
+        let mut filtered: Vec<(f32, f32)> = frequency_spectrum
             .data()
             .iter()
-            .filter(|(_, magnitude)| magnitude.val() > 10.0)
-            .map(|(_, magnitude)| magnitude.val())
+            .filter(|(freq, magnitude)| magnitude.val() > MIN_DB)
+            .map(|(freq, magnitude)| (freq.val(), magnitude.val() + min.abs()))
             .collect();
 
         if filtered.len() / N_BARS == 0 {
             return Ok(vec![0.0; N_BARS]);
         }
 
+        let peak = filtered.iter().map(|(_, a)| *a).fold(f32::MIN, f32::max);
+
         let mut volumes: Vec<f32> = filtered
             .chunks_exact(filtered.len() / N_BARS)
             .map(|chunk| {
-                chunk.iter().sum::<f32>()
-                    / chunk.len() as f32
-                    / frequency_spectrum.max().1.val()
+                chunk
+                    .iter()
+                    .map(|(_freq, amp)| *amp)
+                    .fold(f32::MIN, f32::max)
+                    / peak
             })
             .collect();
 
-        for (index, magnitude) in volumes.iter().enumerate() {
-            let amplitude = *magnitude;
-            println!("Frequency: {:.2} Hz, Magnitude: {:.2} dB", index as f32, amplitude);
-        }
-
-        if volumes.len() < N_BARS {
-            volumes.extend(vec![0.0; N_BARS - volumes.len()]);
+        volumes.drain(0..2);
+        println!("\n\n");
+        let mut i_a = 0;
+        for amplitude in volumes.iter() {
+            println!("freq: {:2} Hz, amplitude: {:.2}", i_a, amplitude);
+            i_a += 1;
+            if i_a == 10 {
+                break;
+            }
         }
 
         Ok(volumes)

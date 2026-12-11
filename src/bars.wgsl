@@ -6,8 +6,9 @@ struct uniforms {
 struct audio_uniform {
     magnitude: f32
 };
+const PI = radians(180.0);
 
-const AUDIO_RANGE: u32 = 8u;
+const AUDIO_RANGE: u32 = 18u;
 
 @group(0) @binding(0) var<uniform> data: uniforms;
 @group(0) @binding(1) var<storage, read> audio_data: array<audio_uniform, AUDIO_RANGE>;
@@ -21,12 +22,12 @@ fn vs_main(
     let y = f32(data.size.y) / 2.0;
 
     var positions = array<vec2<f32>, 6>(
-        vec2<f32>(-x, -y),
-        vec2<f32>( x, -y),
-        vec2<f32>(-x,  y),
-        vec2<f32>(-x,  y),
-        vec2<f32>( x, -y),
-        vec2<f32>( x,  y),
+        vec2<f32>(-x * cos(data.time), -y * sin(data.time)),
+        vec2<f32>( x * cos(data.time), -y * sin(data.time)),
+        vec2<f32>(-x * cos(data.time),  y * sin(data.time)),
+        vec2<f32>(-x * cos(data.time),  y * sin(data.time)),
+        vec2<f32>( x * cos(data.time), -y * sin(data.time)),
+        vec2<f32>( x * cos(data.time),  y * sin(data.time)),
     );
 
     let p = positions[in_vertex_index];
@@ -36,17 +37,31 @@ fn vs_main(
 @fragment
 fn fs_main(@builtin(position) frag_coords: vec4<f32>) -> @location(0) vec4<f32> {
     let center = vec2<f32>(data.size.xy) / 2.0;
-    // let dist = sqrt(pow(center.x - frag_coords.x, 2.0) + pow(center.y - frag_coords.y, 2.0));
+    let dist = sqrt(pow(center.x - frag_coords.x, 2.0) + pow(center.y - frag_coords.y, 2.0));
+    let norm_dist = dist / (sqrt(pow(f32(data.size.x) / 2.0, 2.0) + pow(f32(data.size.y) / 2.0, 2.0)));
     
-    let bar_scale = f32(data.size.x) / f32(AUDIO_RANGE);
+    let pixel_theta = atan2(center.y - frag_coords.y, center.x - frag_coords.x) + PI;
+    let range_radians = 2.0 * PI / f32(AUDIO_RANGE);
 
+    if (dist < 25) {
+        return vec4<f32>(0.0, 0.0, 0.0, 0.0);
+    }
+    if (dist >= 25 && dist <= 27) {
+        return vec4<f32>(1.0, 1.0, 1.0, 1.0);
+    }
+    
     for (var i: u32 = 0u; i < AUDIO_RANGE; i = i + 1u) {
-        let bar_x = f32(i) * bar_scale;
-        let bar_y = audio_data[i].magnitude * f32(data.size.y);
+        let theta = f32(i) / f32(AUDIO_RANGE) * 2.0 * PI;
 
-        if (frag_coords.x >= bar_x && frag_coords.x <= bar_x + bar_scale && frag_coords.y >= bar_y) {
-            let c = 1.0 - audio_data[i].magnitude;
-            return vec4<f32>(c, c, c, 0.75);
+        if (pixel_theta >= theta && pixel_theta < theta + range_radians) {
+        
+        } else {
+            continue;
+        }
+
+        if (norm_dist * 1.25 <= audio_data[i].magnitude) {
+            let color = audio_data[i].magnitude;
+            return vec4<f32>(color, color, color, 0.75);
         }
     }
     return vec4<f32>(0.0, 0.0, 0.0, 0.0);
