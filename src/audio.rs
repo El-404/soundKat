@@ -3,6 +3,7 @@ use std::{
     error::Error,
     io::{self, Write},
     num::NonZero,
+    ops::SubAssign,
     sync::mpsc::{self, Receiver},
 };
 
@@ -16,12 +17,14 @@ use spectrum_analyzer::{
     scaling::{divide_by_N, scale_20_times_log10, scale_to_zero_to_one},
     windows::hann_window,
 };
+use wgpu::naga::SwizzleComponent::W;
 
 pub struct AudioManager {
     receiver: Receiver<Vec<f32>>,
     _stream: Stream,
     config: SupportedStreamConfig,
     samples: VecDeque<f32>,
+    peaks: Vec<f32>,
 }
 
 impl AudioManager {
@@ -52,6 +55,7 @@ impl AudioManager {
             _stream: stream,
             config: supported_config,
             samples: VecDeque::new(),
+            peaks: vec![f32::MIN; N_BARS],
         })
     }
 
@@ -116,10 +120,10 @@ impl AudioManager {
         )?;
         let min = frequency_spectrum.min().1.val();
 
-        let mut filtered: Vec<(f32, f32)> = frequency_spectrum
+        let filtered: Vec<(f32, f32)> = frequency_spectrum
             .data()
             .iter()
-            .filter(|(freq, magnitude)| magnitude.val() > MIN_DB)
+            .filter(|(_freq, magnitude)| magnitude.val() > MIN_DB)
             .map(|(freq, magnitude)| (freq.val(), magnitude.val() + min.abs()))
             .collect();
 
@@ -127,29 +131,24 @@ impl AudioManager {
             return Ok(vec![0.0; N_BARS]);
         }
 
-        let peak = filtered.iter().map(|(_, a)| *a).fold(f32::MIN, f32::max);
+        let volumes = (0..N_BARS)
+            .map(|index| {
+                let start = index * filtered.len() / N_BARS;
+                let end = (index + 1) * filtered.len() / N_BARS;
 
-        let mut volumes: Vec<f32> = filtered
-            .chunks_exact(filtered.len() / N_BARS)
-            .map(|chunk| {
-                chunk
+                let res = filtered[start..end]
                     .iter()
                     .map(|(_freq, amp)| *amp)
-                    .fold(f32::MIN, f32::max)
-                    / peak
-            })
-            .collect();
+                    .fold(f32::MIN, f32::max);
 
-        volumes.drain(0..2);
-        println!("\n\n");
-        let mut i_a = 0;
-        for amplitude in volumes.iter() {
-            println!("freq: {:2} Hz, amplitude: {:.2}", i_a, amplitude);
-            i_a += 1;
-            if i_a == 10 {
-                break;
-            }
-        }
+                self.peaks[index] = res.max(self.peaks[index] - 0.01);
+                res / self.peaks[index]
+            })
+            .collect::<Vec<f32>>();
+
+        std::thread::sleep(time::Duration::unsigned_abs(
+            time::Duration::MILLISECOND.saturating_mul(50),
+        ));
 
         Ok(volumes)
     }

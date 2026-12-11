@@ -3,6 +3,7 @@ mod constants;
 
 use std::{cell::RefCell, rc::Rc, sync::Arc};
 
+use time::Timestamp;
 use wgpu::{
     BindGroup, Buffer, CurrentSurfaceTexture, Device, Queue, Surface, SurfaceConfiguration,
     SurfaceTexture,
@@ -42,6 +43,7 @@ struct State {
     bind_group: BindGroup,
     uniform: Uniforms,
     audio_manager: Rc<RefCell<AudioManager>>,
+    start_time: Timestamp,
 }
 
 impl State {
@@ -241,6 +243,7 @@ impl State {
             audio_data_buffer: audio_data_buffer,
             uniform: uniform,
             audio_manager,
+            start_time: Timestamp::now(),
         }
     }
 
@@ -282,7 +285,7 @@ impl State {
     }
 
     fn render_texture(&mut self, output: SurfaceTexture) {
-        self.uniform.time += 0.01;
+        self.uniform.time = (self.start_time - Timestamp::now()).as_seconds_f32();
         let v = self
             .audio_manager
             .borrow_mut()
